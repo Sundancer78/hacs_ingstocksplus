@@ -1,52 +1,146 @@
+"""Sensor platform for ING Stocks Plus."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime
 import logging
+from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
 from homeassistant.components.sensor import (
-    SensorEntity,
     SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from . import INGStocksConfigEntry
 from .const import (
-    DOMAIN,
-    CONF_NAME,
     CONF_INSTRUMENT_TYPE,
+    CONF_NAME,
     CONF_QUANTITY,
     DEFAULT_QUANTITY,
+    DOMAIN,
     INSTRUMENT_TYPE_AUTO,
+    INSTRUMENT_TYPE_ETF,
 )
 from .coordinator import INGStocksCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _safe_float(v):
+def _safe_float(value: Any) -> float | None:
+    """Convert value safely to float."""
     try:
-        return float(v)
+        return float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
 
 
-def _get_quantity(entry: ConfigEntry) -> float:
-    q = entry.options.get(CONF_QUANTITY, entry.data.get(CONF_QUANTITY, DEFAULT_QUANTITY))
+def _get_quantity(entry: INGStocksConfigEntry) -> float:
+    """Return configured quantity from options or data."""
+    raw = entry.options.get(CONF_QUANTITY, entry.data.get(CONF_QUANTITY, DEFAULT_QUANTITY))
     try:
-        qf = float(q)
+        qf = float(raw)
         return qf if qf >= 0 else 0.0
     except (TypeError, ValueError):
         return 0.0
 
 
+def _resolve_instrument_type(configured_type: str, data: dict[str, Any]) -> str:
+    """Resolve 'auto' to detected instrument type."""
+    if configured_type == INSTRUMENT_TYPE_AUTO:
+        return data.get("detected_instrument_type") or INSTRUMENT_TYPE_AUTO
+    return configured_type
+
+
+@dataclass(frozen=True, kw_only=True)
+class INGStockSensorDescription(SensorEntityDescription):
+    """Describes an ING Stocks Plus sensor entity."""
+
+    precision: int | None = None
+    is_monetary: bool = False
+    is_market_cap: bool = False
+
+
+SENSOR_DESCRIPTIONS: tuple[INGStockSensorDescription, ...] = (
+    INGStockSensorDescription(
+        key="price",
+        translation_key="price",
+        device_class=SensorDeviceClass.MONETARY,
+        is_monetary=True,
+        precision=2,
+    ),
+    INGStockSensorDescription(
+        key="change_percent",
+        translation_key="change_percent",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        precision=2,
+    ),
+    INGStockSensorDescription(
+        key="change_absolute",
+        translation_key="change_absolute",
+        device_class=SensorDeviceClass.MONETARY,
+        is_monetary=True,
+        precision=3,
+    ),
+    INGStockSensorDescription(
+        key="dividend_yield",
+        translation_key="dividend_yield",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        precision=4,
+    ),
+    INGStockSensorDescription(
+        key="dividend_per_share",
+        translation_key="dividend_per_share",
+        device_class=SensorDeviceClass.MONETARY,
+        is_monetary=True,
+        precision=3,
+    ),
+    INGStockSensorDescription(
+        key="price_earnings_ratio",
+        translation_key="price_earnings_ratio",
+        state_class=SensorStateClass.MEASUREMENT,
+        precision=2,
+    ),
+    INGStockSensorDescription(
+        key="market_capitalization",
+        translation_key="market_capitalization",
+        device_class=SensorDeviceClass.MONETARY,
+        is_market_cap=True,
+        precision=0,
+    ),
+    INGStockSensorDescription(
+        key="52w_low",
+        translation_key="52w_low",
+        device_class=SensorDeviceClass.MONETARY,
+        is_monetary=True,
+        precision=3,
+    ),
+    INGStockSensorDescription(
+        key="52w_high",
+        translation_key="52w_high",
+        device_class=SensorDeviceClass.MONETARY,
+        is_monetary=True,
+        precision=3,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: INGStocksConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator: INGStocksCoordinator = hass.data[DOMAIN][entry.entry_id]
+    """Set up ING Stocks Plus sensors based on a config entry."""
+    coordinator = entry.runtime_data
 
     custom_name = entry.options.get(CONF_NAME, entry.data.get(CONF_NAME))
     if custom_name:
@@ -54,339 +148,232 @@ async def async_setup_entry(
     else:
         coordinator.display_name = (coordinator.data or {}).get("name") or entry.title
 
-    instrument_type = entry.options.get(
+    configured_type = entry.options.get(
         CONF_INSTRUMENT_TYPE,
         entry.data.get(CONF_INSTRUMENT_TYPE, INSTRUMENT_TYPE_AUTO),
     )
 
-    monetary_unit = "€"
-
-    # Preis & Änderungen IMMER anlegen (unabhängig von Keyfigures)
-    sensors: list[SensorEntity] = [
-        INGStockValueSensor(
-            coordinator, entry, instrument_type,
-            key="price",
-            entity_name="Preis",
-            unique_suffix="price",
-            device_class=SensorDeviceClass.MONETARY,
-            unit=monetary_unit,
-            precision=2,
-        ),
-        INGStockValueSensor(
-            coordinator, entry, instrument_type,
-            key="change_percent",
-            entity_name="Änderung %",
-            unique_suffix="change_percent",
-            device_class=None,
-            unit="%",
-            precision=2,
-        ),
-        INGStockValueSensor(
-            coordinator, entry, instrument_type,
-            key="change_absolute",
-            entity_name="Änderung",
-            unique_suffix="change_absolute",
-            device_class=SensorDeviceClass.MONETARY,
-            unit=monetary_unit,
-            precision=3,
-        ),
-        INGStockLastUpdateSensor(coordinator, entry),
+    entities: list[SensorEntity] = [
+        INGStockValueSensor(coordinator, entry, configured_type, description)
+        for description in SENSOR_DESCRIPTIONS
     ]
 
-    # Positionswert nur bei quantity > 0
+    entities.append(INGStockLastUpdateSensor(coordinator, entry))
+    entities.append(INGStockMarketCapCurrencySensor(coordinator, entry, configured_type))
+
     if _get_quantity(entry) > 0:
-        sensors.append(
-            INGStockPositionValueSensor(
-                coordinator=coordinator,
-                entry=entry,
-                instrument_type=instrument_type,
-                unit=monetary_unit,
-            )
-        )
+        entities.append(INGStockPositionValueSensor(coordinator, entry, configured_type))
 
-    # Keyfigures-Sensoren: IMMER anlegen, aber werden None wenn API nichts liefert.
-    # Dadurch verschwinden Entities nicht mehr aus der Registry.
-    sensors.extend(
-        [
-            INGStockValueSensor(
-                coordinator, entry, instrument_type,
-                key="dividend_yield",
-                entity_name="Dividendenrendite",
-                unique_suffix="dividend_yield",
-                device_class=None,
-                unit="%",
-                precision=4,
-            ),
-            INGStockValueSensor(
-                coordinator, entry, instrument_type,
-                key="dividend_per_share",
-                entity_name="Dividende je Anteil",
-                unique_suffix="dividend_per_share",
-                device_class=SensorDeviceClass.MONETARY,
-                unit=monetary_unit,
-                precision=3,
-            ),
-            INGStockValueSensor(
-                coordinator, entry, instrument_type,
-                key="price_earnings_ratio",
-                entity_name="KGV",
-                unique_suffix="price_earnings_ratio",
-                device_class=None,
-                unit=None,
-                precision=2,
-            ),
-            INGStockValueSensor(
-                coordinator, entry, instrument_type,
-                key="market_capitalization",
-                entity_name="Marktkapitalisierung",
-                unique_suffix="market_capitalization",
-                device_class=None,
-                unit=None,
-                precision=0,
-            ),
-            # Market cap currency als "Wert" (Text), bleibt aber Entity-stabil
-            INGStockTextSensor(
-                coordinator, entry, instrument_type,
-                key="market_cap_currency",
-                entity_name="Marktkap.-Währung",
-                unique_suffix="market_cap_currency",
-            ),
-            INGStockValueSensor(
-                coordinator, entry, instrument_type,
-                key="52w_low",
-                entity_name="52W Tief",
-                unique_suffix="52w_low",
-                device_class=SensorDeviceClass.MONETARY,
-                unit=monetary_unit,
-                precision=3,
-            ),
-            INGStockValueSensor(
-                coordinator, entry, instrument_type,
-                key="52w_high",
-                entity_name="52W Hoch",
-                unique_suffix="52w_high",
-                device_class=SensorDeviceClass.MONETARY,
-                unit=monetary_unit,
-                precision=3,
-            ),
-        ]
-    )
-
-    async_add_entities(sensors, True)
+    async_add_entities(entities)
 
 
-class INGStockBaseSensor(SensorEntity):
+class INGStockBaseSensor(CoordinatorEntity[INGStocksCoordinator], SensorEntity):
+    """Base class for ING Stocks Plus sensors."""
+
     _attr_has_entity_name = True
 
-    def __init__(self, coordinator: INGStocksCoordinator, entry: ConfigEntry):
-        self.coordinator = coordinator
+    def __init__(
+        self,
+        coordinator: INGStocksCoordinator,
+        entry: INGStocksConfigEntry,
+    ) -> None:
+        """Initialize the base sensor."""
+        super().__init__(coordinator)
         self.entry = entry
 
     @property
     def available(self) -> bool:
-        # Bei fehlenden Keyfigures sollen Entities trotzdem existieren, aber eben None als value haben.
-        return self.coordinator.last_update_success and (self.coordinator.data or {}).get("price") is not None
+        """Return True if coordinator succeeded and price is present."""
+        return (
+            super().available
+            and (self.coordinator.data or {}).get("price") is not None
+        )
 
     @property
-    def device_info(self):
-        d = self.coordinator.data or {}
-        return {
-            "identifiers": {(DOMAIN, self.coordinator.isin)},
-            "name": self.coordinator.display_name or d.get("name") or self.entry.title,
-            "manufacturer": "ING (component-api.wertpapiere.ing.de)",
-            "model": self.coordinator.isin,
-        }
-
-    async def async_added_to_hass(self) -> None:
-        self.async_on_remove(self.coordinator.async_add_listener(self.async_write_ha_state))
-
-    async def async_update(self) -> None:
-        await self.coordinator.async_request_refresh()
+    def device_info(self) -> DeviceInfo:
+        """Return device information linking all entities of an ISIN."""
+        data = self.coordinator.data or {}
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.coordinator.isin)},
+            name=self.coordinator.display_name or data.get("name") or self.entry.title,
+            manufacturer="ING",
+            model=self.coordinator.isin,
+            entry_type=DeviceEntryType.SERVICE,
+            configuration_url=f"https://wertpapiere.ing.de/Investieren/Aktie/Charts/{self.coordinator.isin}",
+        )
 
 
 class INGStockValueSensor(INGStockBaseSensor):
+    """Numeric value sensor for ING Stocks Plus."""
+
+    entity_description: INGStockSensorDescription
+
     def __init__(
         self,
         coordinator: INGStocksCoordinator,
-        entry: ConfigEntry,
-        instrument_type: str,
-        key: str,
-        entity_name: str,
-        unique_suffix: str,
-        device_class: SensorDeviceClass | None,
-        unit: str | None,
-        precision: int | None,
-    ):
+        entry: INGStocksConfigEntry,
+        configured_type: str,
+        description: INGStockSensorDescription,
+    ) -> None:
+        """Initialize the value sensor."""
         super().__init__(coordinator, entry)
-        self.instrument_type = instrument_type
-        self.key = key
-        self._precision = precision
+        self.entity_description = description
+        self.configured_type = configured_type
+        self._attr_unique_id = f"{DOMAIN}_{coordinator.isin}_{description.key}"
 
-        self._attr_name = entity_name
-        self._attr_device_class = device_class
-        self._attr_native_unit_of_measurement = unit
-
-        # 🔒 Stabiler Unique-ID-Suffix (ändert sich nicht, auch wenn entity_name übersetzt/umbenannt wird)
-        self._attr_unique_id = f"{DOMAIN}_{coordinator.isin}_{unique_suffix}"
-
-        if device_class == SensorDeviceClass.MONETARY:
-            self._attr_state_class = None
-        else:
-            self._attr_state_class = SensorStateClass.MEASUREMENT
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        """Return dynamic currency unit from API when applicable."""
+        data = self.coordinator.data or {}
+        if self.entity_description.is_market_cap:
+            return data.get("market_cap_currency") or data.get("currency") or "€"
+        if self.entity_description.is_monetary:
+            return data.get("currency") or "€"
+        return self.entity_description.native_unit_of_measurement
 
     @property
     def icon(self) -> str | None:
-        d = self.coordinator.data or {}
+        """Return dynamic Material Design icon."""
+        data = self.coordinator.data or {}
+        key = self.entity_description.key
 
-        if self.key == "price":
-            return "mdi:chart-line"
+        if key == "price":
+            effective_type = _resolve_instrument_type(self.configured_type, data)
+            return "mdi:chart-areaspline" if effective_type == INSTRUMENT_TYPE_ETF else "mdi:chart-line"
 
-        if self.key in ("change_percent", "change_absolute"):
-            v = _safe_float(d.get(self.key))
-            if v is None:
+        if key in ("change_percent", "change_absolute"):
+            val = _safe_float(data.get(key))
+            if val is None or val == 0:
                 return "mdi:trending-neutral"
-            if v > 0:
-                return "mdi:trending-up"
-            if v < 0:
-                return "mdi:trending-down"
-            return "mdi:trending-neutral"
+            return "mdi:trending-up" if val > 0 else "mdi:trending-down"
 
-        if self.key == "dividend_yield":
+        if key == "dividend_yield":
             return "mdi:cash-percent"
-        if self.key == "dividend_per_share":
+        if key == "dividend_per_share":
             return "mdi:cash"
-        if self.key == "price_earnings_ratio":
+        if key == "price_earnings_ratio":
             return "mdi:calculator-variant"
-        if self.key == "market_capitalization":
+        if key == "market_capitalization":
             return "mdi:bank"
-        if self.key in ("52w_low", "52w_high"):
+        if key in ("52w_low", "52w_high"):
             return "mdi:arrow-expand-vertical"
 
         return "mdi:finance"
 
     @property
-    def extra_state_attributes(self):
-        d = self.coordinator.data or {}
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return additional attributes (full set on price sensor, concise on others)."""
+        data = self.coordinator.data or {}
+        effective_type = _resolve_instrument_type(self.configured_type, data)
         quantity = _get_quantity(self.entry)
 
+        if self.entity_description.key == "price":
+            return {
+                "name": data.get("name"),
+                "isin": data.get("isin"),
+                "currency": data.get("currency"),
+                "change_percent": data.get("change_percent"),
+                "change_absolute": data.get("change_absolute"),
+                "exchange": data.get("exchange"),
+                "last_update": data.get("last_update"),
+                "dividend_yield": data.get("dividend_yield"),
+                "dividend_per_share": data.get("dividend_per_share"),
+                "price_earnings_ratio": data.get("price_earnings_ratio"),
+                "market_capitalization": data.get("market_capitalization"),
+                "market_cap_currency": data.get("market_cap_currency"),
+                "52w_low": data.get("52w_low"),
+                "52w_high": data.get("52w_high"),
+                "instrument_type_selected": self.configured_type,
+                "instrument_type_effective": effective_type,
+                "quantity": quantity,
+            }
+
         return {
-            "name": d.get("name"),
-            "isin": d.get("isin"),
-            "currency": d.get("currency"),
-            "change_percent": d.get("change_percent"),
-            "change_absolute": d.get("change_absolute"),
-            "exchange": d.get("exchange"),
-            "last_update": d.get("last_update"),
-
-            "dividend_yield": d.get("dividend_yield"),
-            "dividend_per_share": d.get("dividend_per_share"),
-            "price_earnings_ratio": d.get("price_earnings_ratio"),
-            "market_capitalization": d.get("market_capitalization"),
-            "market_cap_currency": d.get("market_cap_currency"),
-            "52w_low": d.get("52w_low"),
-            "52w_high": d.get("52w_high"),
-
-            "instrument_type_selected": self.instrument_type,
-            "quantity": quantity,
+            "isin": data.get("isin"),
+            "exchange": data.get("exchange"),
+            "instrument_type_effective": effective_type,
         }
 
     @property
-    def native_value(self):
-        value = (self.coordinator.data or {}).get(self.key)
-        if value is None:
+    def native_value(self) -> float | int | None:
+        """Return formatted state value."""
+        raw = (self.coordinator.data or {}).get(self.entity_description.key)
+        val = _safe_float(raw)
+        if val is None:
             return None
-
-        if self._precision is not None:
-            f = _safe_float(value)
-            if f is not None:
-                return round(f, self._precision)
-
-        return value
+        precision = self.entity_description.precision
+        if precision is not None:
+            rounded = round(val, precision)
+            return int(rounded) if precision == 0 else rounded
+        return val
 
 
-class INGStockTextSensor(INGStockBaseSensor):
-    """Text sensor for values like market_cap_currency to keep entity stable."""
+class INGStockMarketCapCurrencySensor(INGStockBaseSensor):
+    """Diagnostic sensor for market capitalization currency."""
 
-    _attr_device_class = None
-    _attr_state_class = None
+    _attr_translation_key = "market_cap_currency"
+    _attr_icon = "mdi:currency-sign"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
         coordinator: INGStocksCoordinator,
-        entry: ConfigEntry,
-        instrument_type: str,
-        key: str,
-        entity_name: str,
-        unique_suffix: str,
-    ):
+        entry: INGStocksConfigEntry,
+        configured_type: str,
+    ) -> None:
+        """Initialize the currency sensor."""
         super().__init__(coordinator, entry)
-        self.instrument_type = instrument_type
-        self.key = key
-        self._attr_name = entity_name
-        self._attr_unique_id = f"{DOMAIN}_{coordinator.isin}_{unique_suffix}"
+        self.configured_type = configured_type
+        self._attr_unique_id = f"{DOMAIN}_{coordinator.isin}_market_cap_currency"
 
     @property
-    def icon(self) -> str | None:
-        return "mdi:currency-sign"
-
-    @property
-    def extra_state_attributes(self):
-        d = self.coordinator.data or {}
-        return {
-            "name": d.get("name"),
-            "isin": d.get("isin"),
-            "exchange": d.get("exchange"),
-            "currency": d.get("currency"),
-            "last_update": d.get("last_update"),
-            "instrument_type_selected": self.instrument_type,
-        }
-
-    @property
-    def native_value(self):
-        v = (self.coordinator.data or {}).get(self.key)
-        return str(v) if v is not None else None
+    def native_value(self) -> str | None:
+        """Return currency ISO code."""
+        val = (self.coordinator.data or {}).get("market_cap_currency")
+        return str(val) if val is not None else None
 
 
 class INGStockPositionValueSensor(INGStockBaseSensor):
-    """Positionswert (price * quantity)."""
+    """Calculated position value sensor (price * quantity)."""
+
+    _attr_translation_key = "position_value"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_icon = "mdi:briefcase"
 
     def __init__(
         self,
         coordinator: INGStocksCoordinator,
-        entry: ConfigEntry,
-        instrument_type: str,
-        unit: str,
-    ):
+        entry: INGStocksConfigEntry,
+        configured_type: str,
+    ) -> None:
+        """Initialize the position value sensor."""
         super().__init__(coordinator, entry)
-        self.instrument_type = instrument_type
-        self._attr_name = "Positionswert"
-        self._attr_device_class = SensorDeviceClass.MONETARY
-        self._attr_native_unit_of_measurement = unit
-        self._attr_state_class = None
+        self.configured_type = configured_type
         self._attr_unique_id = f"{DOMAIN}_{coordinator.isin}_position_value"
 
     @property
-    def icon(self) -> str | None:
-        return "mdi:briefcase"
+    def native_unit_of_measurement(self) -> str | None:
+        """Return currency unit from API."""
+        return (self.coordinator.data or {}).get("currency") or "€"
 
     @property
-    def extra_state_attributes(self):
-        d = self.coordinator.data or {}
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return position breakdown attributes."""
+        data = self.coordinator.data or {}
         return {
-            "name": d.get("name"),
-            "isin": d.get("isin"),
-            "exchange": d.get("exchange"),
-            "currency": d.get("currency"),
-            "last_update": d.get("last_update"),
-            "instrument_type_selected": self.instrument_type,
+            "isin": data.get("isin"),
+            "exchange": data.get("exchange"),
+            "currency": data.get("currency"),
             "quantity": _get_quantity(self.entry),
-            "unit_price": d.get("price"),
+            "unit_price": data.get("price"),
+            "instrument_type_effective": _resolve_instrument_type(self.configured_type, data),
         }
 
     @property
-    def native_value(self):
-        d = self.coordinator.data or {}
-        price = _safe_float(d.get("price"))
+    def native_value(self) -> float | None:
+        """Return total position value."""
+        data = self.coordinator.data or {}
+        price = _safe_float(data.get("price"))
         quantity = _get_quantity(self.entry)
         if price is None or quantity <= 0:
             return None
@@ -394,18 +381,27 @@ class INGStockPositionValueSensor(INGStockBaseSensor):
 
 
 class INGStockLastUpdateSensor(INGStockBaseSensor):
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
-    _attr_name = "Letztes Update"
-    _attr_icon = "mdi:clock-outline"
+    """Timestamp sensor of the last price update."""
 
-    def __init__(self, coordinator: INGStocksCoordinator, entry: ConfigEntry):
+    _attr_translation_key = "last_update"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:clock-outline"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: INGStocksCoordinator,
+        entry: INGStocksConfigEntry,
+    ) -> None:
+        """Initialize the last update sensor."""
         super().__init__(coordinator, entry)
         self._attr_unique_id = f"{DOMAIN}_{coordinator.isin}_last_update"
 
     @property
-    def native_value(self):
+    def native_value(self) -> datetime | None:
+        """Return UTC timestamp of last price update."""
         raw = (self.coordinator.data or {}).get("last_update")
         if not raw:
             return None
-        dt = dt_util.parse_datetime(raw)
-        return dt_util.as_utc(dt) if dt else None
+        parsed = dt_util.parse_datetime(raw)
+        return dt_util.as_utc(parsed) if parsed else None

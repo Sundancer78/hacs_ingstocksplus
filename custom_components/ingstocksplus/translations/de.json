@@ -3,14 +3,28 @@
     "step": {
       "user": {
         "title": "ING Stocks Plus",
-        "description": "Füge eine ISIN hinzu, um Kursdaten und optionale Kennzahlen zu erhalten.",
+        "description": "Füge eine ISIN hinzu, um Kursdaten, Positionswert und optionale Kennzahlen abzurufen.",
         "data": {
           "isin": "ISIN",
-          "name": "Name (optional)",
+          "name": "Anzeigename (optional)",
           "scan_interval": "Update-Intervall (Minuten)",
-          "instrument_type": "Instrument-Typ"
+          "instrument_type": "Instrument-Typ",
+          "quantity": "Stückzahl (Anteile / Aktien)"
+        },
+        "data_description": {
+          "isin": "12-stellige Wertpapierkennnummer (z. B. IE00BK5BQT80)",
+          "quantity": "Auf 0 setzen, um den Positionswert-Sensor zu deaktivieren"
         }
       }
+    },
+    "error": {
+      "invalid_isin": "Ungültiges ISIN-Format oder falsche Prüfziffer.",
+      "isin_not_found": "ISIN wurde bei ING nicht gefunden oder liefert keine Kursdaten.",
+      "cannot_connect": "Verbindung zur ING-API fehlgeschlagen.",
+      "unknown": "Ein unerwarteter Fehler ist aufgetreten."
+    },
+    "abort": {
+      "already_configured": "Diese ISIN ist bereits eingerichtet."
     }
   },
   "options": {
@@ -18,9 +32,13 @@
       "init": {
         "title": "Optionen",
         "data": {
-          "name": "Name (optional)",
+          "name": "Anzeigename (optional)",
           "scan_interval": "Update-Intervall (Minuten)",
-          "instrument_type": "Instrument-Typ"
+          "instrument_type": "Instrument-Typ",
+          "quantity": "Stückzahl (Anteile / Aktien)"
+        },
+        "data_description": {
+          "quantity": "Auf 0 setzen, um den Positionswert-Sensor zu deaktivieren"
         }
       }
     }
@@ -31,6 +49,46 @@
         "auto": "Automatisch erkennen",
         "etf": "ETF / Fonds",
         "stock": "Aktie"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "price": {
+        "name": "Preis"
+      },
+      "change_percent": {
+        "name": "Änderung %"
+      },
+      "change_absolute": {
+        "name": "Änderung"
+      },
+      "last_update": {
+        "name": "Letztes Update"
+      },
+      "position_value": {
+        "name": "Positionswert"
+      },
+      "dividend_yield": {
+        "name": "Dividendenrendite"
+      },
+      "dividend_per_share": {
+        "name": "Dividende je Anteil"
+      },
+      "price_earnings_ratio": {
+        "name": "KGV"
+      },
+      "market_capitalization": {
+        "name": "Marktkapitalisierung"
+      },
+      "market_cap_currency": {
+        "name": "Marktkap.-Währung"
+      },
+      "52w_low": {
+        "name": "52W Tief"
+      },
+      "52w_high": {
+        "name": "52W Hoch"
       }
     }
   }

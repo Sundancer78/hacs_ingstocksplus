@@ -5,28 +5,24 @@ using ING’s public instrument API.
 
 The integration is inspired by the original *ING Stocks* integration by **RalfEs73**,
 but has been **completely rebuilt and extended** with modern Home Assistant best practices
-(DataUpdateCoordinator, Options Flow, dynamic sensors).
+(`DataUpdateCoordinator`, `runtime_data`, `SensorEntityDescription`, Options Flow, full DE/EN localization).
 
 ---
 
 ## ✨ Features
 
-- 📈 Fetch **stock & ETF prices** by ISIN
-- 🔄 **Configurable scan interval per instrument** (changeable later via Options)
-- 🧠 Automatic or manual **instrument type selection**:
-  - `auto` (API / name-based detection)
-  - `ETF`
-  - `Stock`
-- 📊 Optional **key figures** (only created if available):
-  - Dividend yield
+- 📈 Fetch **stock & ETF prices** by ISIN with automatic ISIN & API validation
+- 💼 **Position value calculation** (`price × quantity`) when shares/units > 0
+- 🔄 **Configurable scan interval per instrument** (changeable anytime via Options)
+- 🧠 Automatic or manual **instrument type selection** (`auto` / `ETF` / `Stock`)
+- 💱 **Dynamic currency support** based on ING API (`€`, `$`, etc.)
+- 📊 **Entity-stable key figures** (values become `unavailable`/`unknown` instead of removing entities when unavailable):
+  - Dividend yield & dividend per share
   - P/E ratio
-  - Market capitalization
+  - Market capitalization & currency
   - 52-week high / low
-- 🎨 **Consistent Material Design icons**
-  - Dynamic up/down icons for price changes
-  - Clear ETF vs. stock distinction
-- ⚡ Efficient polling using **DataUpdateCoordinator**
-- 📉 Works perfectly with **ApexCharts Card**
+- 🌍 **Full German & English translations** for UI and sensor names
+- ⚡ Concurrent API polling using `asyncio.TaskGroup` & `DataUpdateCoordinator`
 - 🧩 HACS-ready
 
 ---
@@ -37,60 +33,44 @@ but has been **completely rebuilt and extended** with modern Home Assistant best
 2. Go to **Integrations**
 3. Click **⋮ → Custom repositories**
 4. Add:
-   - **Repository:**  
-     `https://github.com/Sundancer78/hacs_ingstocksplus`
+   - **Repository:** `https://github.com/Sundancer78/hacs_ingstocksplus`
    - **Type:** Integration
 5. Install **ING Stocks Plus**
 6. **Restart Home Assistant**
 
 ---
 
-## ⚙️ Configuration
+## ⚙️ Configuration & Options
 
-1. Go to **Settings → Devices & Services**
-2. Click **Add Integration**
-3. Search for **ING Stocks Plus**
-4. Enter:
-   - **ISIN** (required)
-   - **Name** (optional)
-   - **Scan interval** (minutes)
-   - **Instrument type**:
-     - Automatic
-     - ETF
-     - Stock
+1. Go to **Settings → Devices & Services → Add Integration**
+2. Search for **ING Stocks Plus**
+3. Enter:
+   - **ISIN** (required, validated via check digit & ING API)
+   - **Display name** (optional, defaults to instrument name from ING)
+   - **Update interval** (1–360 minutes, default: 15)
+   - **Instrument type** (`Automatic detection`, `ETF / Fund`, `Stock / Share`)
+   - **Quantity** (optional, e.g., `12.5` shares; `0` disables the position value sensor)
 
-> Example ISIN: `IE0008GRJRO8`
-
----
-
-## 🔧 Options (after setup)
-
-Open the integration options (⚙️) to change:
-- Display name
-- Scan interval
-- Instrument type (auto / ETF / stock)
-
-Changes take effect immediately after reload.
+All settings except the ISIN can be adjusted later via **Configure (⚙️)** and take effect immediately.
 
 ---
 
 ## 🧪 Sensors Created
 
-The following sensors are created **per ISIN** (depending on availability):
-
-| Sensor | Description |
-|------|-------------|
-| `price` | Last traded price |
-| `change_percent` | Price change in percent |
-| `change_absolute` | Absolute price change |
-| `last_update` | Timestamp of last update |
-| `dividend_yield` | Dividend yield *(if available)* |
-| `price_earnings_ratio` | P/E ratio *(if available)* |
-| `market_capitalization` | Market capitalization *(if available)* |
-| `52w_low` | 52-week low *(if available)* |
-| `52w_high` | 52-week high *(if available)* |
-
-> If key figures are not available for an instrument, the related sensors are **not created**.
+| Sensor Key | Description | Category |
+|---|---|---|
+| `price` | Last traded price (with full instrument attributes) | Primary |
+| `change_percent` | Price change in percent | Primary |
+| `change_absolute` | Absolute price change | Primary |
+| `position_value` | Total position value (`price × quantity`, if `quantity > 0`) | Primary |
+| `dividend_yield` | Dividend yield *(if provided by ING)* | Primary |
+| `dividend_per_share` | Dividend per share *(if provided by ING)* | Primary |
+| `price_earnings_ratio` | P/E ratio *(if provided by ING)* | Primary |
+| `market_capitalization` | Market capitalization *(if provided by ING)* | Primary |
+| `52w_low` | 52-week low *(if provided by ING)* | Primary |
+| `52w_high` | 52-week high *(if provided by ING)* | Primary |
+| `last_update` | Timestamp of last price update | Diagnostic |
+| `market_cap_currency` | Currency ISO code of market capitalization | Diagnostic |
 
 ---
 
@@ -121,29 +101,33 @@ series:
 
 ## ⚠️ Notes & Limitations
 
-- Not all instruments provide key figures
-- Scan intervals should be chosen responsibly  
-  (recommended: **5–30 minutes**)
-- The integration uses an **unofficial public API**
-  and is **not affiliated with ING**
+- Not all instruments (especially ETFs) provide fundamental key figures
+- Scan intervals should be chosen responsibly (recommended: **5–30 minutes**)
+- Uses ING’s public API and is **not affiliated with ING**
 
 ---
-
-## 🙏 Credits
-
-- Inspired by **ING Stocks** by *RalfEs73*
-- Developed independently by **Sundancer78**
-
----
-
-## 🐛 Issues & Feedback
-
-Please report issues or ideas via GitHub:
-
-👉 https://github.com/Sundancer78/hacs_ingstocksplus/issues
-
 
 ## Changelog
+
+### 1.3.1
+- Fixed polling interval bug (#2) by migrating sensors to `CoordinatorEntity` (`should_poll = False`)
+- Updated primary ING API endpoint to `/api/v1/instrument-header?isinOrSearchTerm={isin}` with payload normalization and ETF/fund fallback endpoints (#3, #6)
+- Added high-contrast dark-mode-friendly `icon.png` and `logo.png` (#7)
+
+### 1.3.0
+- Migrated to modern Home Assistant `entry.runtime_data` pattern & `SensorEntityDescription`
+- Added full German & English entity translations (`translation_key`)
+- Added ISIN format/checksum validation and live API check in Config Flow
+- Added missing `quantity` translations in `de.json` and `en.json`
+- Fixed `OptionsFlow` deprecation (`self.config_entry` property instead of manual `__init__`)
+- Parallelized `instrumentheader` and `keyfigures` API requests via `asyncio.TaskGroup`
+- Added dynamic currency handling from API instead of hardcoded `€`
+- Implemented actual `auto` instrument type detection
+- Reduced attribute duplication on secondary sensors (full attributes retained on `price` sensor)
+- Cleaned up `hacs.json` (removed unsupported `domain` key)
+
+### 1.2.1
+- Fixed entity registry stability for optional key figures
 
 ### 1.2.0
 - Added quantity option (float)
@@ -151,4 +135,3 @@ Please report issues or ideas via GitHub:
 
 ### 1.1.1
 - Bugfix: attribute handling aligned with original ING Stocks integration
-
